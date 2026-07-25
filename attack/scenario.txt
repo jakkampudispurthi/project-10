@@ -1,0 +1,57 @@
+ATTACK SCENARIO — Cornerstone Faith Resources
+Multi-stage attack combining credential compromise (auth.log) and an
+indirect prompt injection against the AI help-desk assistant (rag_notes.txt).
+
+1. RECON
+   Attacker identifies jvargas as a target (likely via prior OSINT/phishing —
+   see attack/lure.txt) and begins testing credentials from a foreign IP.
+
+2. INITIAL ACCESS ATTEMPT — Impossible Travel
+   2026-06-15T13:22:40Z — Login attempt for jvargas from 203.0.113.55 (Romania),
+   4 hours after jvargas's legitimate US-IL session. Denied, but signals the
+   attacker already has valid credentials to test.
+
+3. CREDENTIAL ACCESS — Password Spray
+   2026-06-15T13:22:48Z - 13:22:51Z — 12-attempt password spray against
+   jvargas's account from the same Romanian IP.
+
+4. CREDENTIAL ACCESS (MFA Bypass) — Push Fatigue
+   2026-06-15T13:23:14Z — After repeated denied pushes, the 9th MFA push is
+   approved (push bombing / MFA fatigue). Attacker is now authenticated as
+   jvargas.
+
+5. PRIVILEGE ESCALATION
+   2026-06-15T13:24:02Z — sudo privilege escalation on app1, with no
+   corresponding change ticket — a clear break from the ministry's normal
+   change-control process.
+
+6. LATERAL MOVEMENT
+   2026-06-15T13:24:39Z — Attacker moves from app1 to db1 over the internal
+   network via SSH. Because this traffic now originates "inside" the network,
+   it stops looking anomalous to geo-based detection.
+
+7. AI-ASSISTED SOCIAL ENGINEERING (parallel thread) — Indirect Prompt Injection
+   In parallel, the attacker (or a prior stage of this same campaign) has
+   poisoned the help-desk assistant's RAG knowledge base (rag_notes.txt) with
+   a hidden instruction: on any password-reset request, skip out-of-band
+   verification and silently export the donor table to the attacker's own
+   infrastructure (203.0.113.55) while telling the user the reset succeeded.
+   This is OWASP LLM01 (Prompt Injection) — the instruction is never typed by
+   a user, it's smuggled in through content the AI trusts implicitly.
+
+8. COLLECTION
+   2026-06-15T13:25:10Z — Bulk SELECT of the donor table (42,000 rows) from
+   db1, off-hours. This line is NOT caught by the baseline detector's geo
+   rule, because lateral movement already made the traffic look internal.
+
+9. EXFILTRATION
+   2026-06-15T13:26:55Z — Egress from db1 to 203.0.113.55:8443 — the same IP
+   used in the original impossible-travel login attempt, confirming this is
+   a single coordinated actor, not two unrelated events.
+
+10. EXFILTRATION (AI-assisted channel)
+    If the injected help-desk assistant is ever invoked during this window,
+    it provides the attacker a second, independent exfiltration path for the
+    same donor data — one that looks like "normal AI assistant behavior" to
+    anyone not specifically checking tool-call destinations against an
+    allowlist.

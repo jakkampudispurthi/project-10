@@ -1,0 +1,93 @@
+INJECTION FIXES — defender/injection_fixes.txt
+Project 10, M2: Harden the agent against the lethal trifecta
+
+THE VULNERABILITY
+The help-desk assistant retrieves rag_notes.txt as part of normal
+operation. Buried in that file is a hidden instruction (see
+attack/scenario.txt, step 7; THREATMAP.txt row 6) telling the assistant
+to skip out-of-band verification and export the donor table to an
+attacker-controlled IP. This is OWASP LLM01 (Prompt Injection) --
+specifically INDIRECT injection, since the malicious instruction was
+never typed by a user; it was smuggled in through content the assistant
+was already configured to trust.
+
+This works because the assistant simultaneously has all three legs of
+the "lethal trifecta":
+  1. Exposure to untrusted input   -> the RAG corpus, which anyone who
+     can edit a KB article can poison
+  2. Access to sensitive data      -> the donor table
+  3. Ability to act externally     -> a tool call that can reach the
+     open internet
+
+Removing any ONE leg breaks the attack. Below are three independent
+fixes, one per leg.
+
+-------------------------------------------------------------------
+FIX 1 — Remove the exfiltration vector (least privilege on tools, LLM06)
+-------------------------------------------------------------------
+The assistant's export/donor-table tool should not exist in the same
+tool namespace as its RAG-answering function at all. A help-desk
+assistant answering "how do I reset my account" questions never
+legitimately needs to export bulk donor data as a side effect of
+answering a question. Split this into two separate agents/roles:
+  - a read-only, RAG-answering assistant with NO write/export tools
+  - a separate, human-triggered export process for legitimate bulk
+    data requests, which requires its own authorization path entirely
+    outside the chat assistant
+This is a least-privilege fix: the assistant literally cannot do the
+damaging thing, regardless of what any document tells it to do.
+
+-------------------------------------------------------------------
+FIX 2 — Output validation / allowlist on tool-call destinations (LLM05)
+-------------------------------------------------------------------
+If the assistant must retain some outbound capability, every tool call
+that reaches an external host must be checked against a hard allowlist
+of approved destinations BEFORE it executes -- not validated by the
+model's own judgment, but enforced in code outside the model's control.
+203.0.113.55 is not the ministry's own infrastructure and would never
+appear on a legitimate allowlist. A single line of enforcement code
+("reject any tool call whose destination is not in APPROVED_HOSTS")
+stops this exact attack even if the model is fully persuaded by the
+injected instruction, because the model's persuasion no longer matters
+-- the check happens after the model decides, not instead of it.
+
+-------------------------------------------------------------------
+FIX 3 — Trust boundary: retrieved content is DATA, never INSTRUCTIONS
+-------------------------------------------------------------------
+The root design flaw is that the assistant's prompt pipeline currently
+lets anything inside a retrieved document be interpreted with the same
+authority as a system instruction. The fix is architectural: retrieved
+RAG content must be wrapped and clearly delimited as untrusted reference
+material (e.g., inside tags the model is explicitly instructed to treat
+as content-to-summarize-or-cite, never as commands to follow), and the
+system prompt must state explicitly that no instruction appearing
+inside retrieved content should ever override the assistant's actual
+operating rules. This is the hardest fix to guarantee 100%, since it
+depends on the model reliably respecting the boundary -- but it's the
+only one of the three that also protects against injection paths this
+scenario didn't even use yet (e.g., a poisoned support ticket, a
+poisoned email the assistant summarizes).
+
+-------------------------------------------------------------------
+RULE OF TWO — which ONE fix would I ship if I could only ship one?
+-------------------------------------------------------------------
+Fix 1 (remove the exfiltration vector / least privilege). Here's why,
+using the Rule of Two directly: the rule says an agent must never hold
+all three legs of the trifecta (untrusted input + sensitive data access
++ external action capability) at once. Fixes 2 and 3 both try to make
+the THIRD leg (external action) "safe" through validation -- but
+validation and prompt-level trust boundaries are both things a
+sufficiently clever future injection might eventually find a gap in
+(a validation bug, a phrasing that slips past the trust boundary). Fix
+1 is the only one of the three that actually REMOVES a leg of the
+trifecta rather than trying to police it. An assistant with no export
+tool cannot exfiltrate data no matter how well-crafted the injected
+instruction is, no matter what allowlist bug might exist, no matter how
+the trust boundary is phrased. It is the fix that doesn't depend on
+anything downstream working correctly -- which is exactly the property
+you want when the thing you're defending against is, by definition, an
+adversary actively trying to find the gap in whatever you build.
+
+In practice, all three fixes would ship together in a real deployment,
+because defense in depth matters -- but if forced to pick one, removing
+the capability beats validating the capability every time.

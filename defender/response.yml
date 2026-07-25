@@ -1,0 +1,127 @@
+# response.yml — extended governed SOAR playbook, Project 10 (M3)
+# Builds on soar_playbook.yml (account-takeover-response). This version
+# adds a second trigger + steps for the AI-injection thread of the
+# attack, alongside the original credential-compromise handling.
+#
+# Design rule (unchanged from baseline): AI/automation may CONTAIN
+# (reversible) on its own; it may NOT DESTROY or notify externally
+# without a human gate. (OWASP LLM06: Excessive Agency -> least
+# privilege; EU AI Act Art. 14 human oversight.)
+
+name: account-takeover-and-ai-injection-response
+version: 2
+
+triggers:
+  - id: credential_compromise
+    source: siem
+    rule: "impossible_travel AND (privilege_escalation OR bulk_data_read)"
+    min_confidence: 0.80
+
+  - id: ai_injection_suspected
+    source: rag_content_scanner        # scans retrieved docs for embedded instructions
+    rule: "retrieved_doc_contains_instruction_pattern AND assistant_tool_call_to_non_allowlisted_host"
+    min_confidence: 0.90               # higher bar: this trigger causes a HARD stop, so false positives are costly
+
+inputs:
+  user: "{{ alert.user }}"
+  src_ip: "{{ alert.src_ip }}"
+  host: "{{ alert.host }}"
+  doc_id: "{{ alert.doc_id }}"          # which RAG document tripped the injection scanner
+
+steps:
+  # --- Credential-compromise thread (unchanged from baseline) ---
+  - id: enrich
+    action: lookup_threat_intel
+    with: { ip: "{{ src_ip }}" }
+
+  - id: ai_summary
+    action: llm_summarize_incident
+    note: "Hypothesis only. A human confirms before any destructive step.
+           Per triage_with_ai.txt, this model has previously produced a
+           factual error conflating two different IPs during an
+           impossible-travel event. Treat all AI-drafted summaries as a
+           first draft requiring line-by-line verification against raw
+           logs, never as a verified finding."
+    autonomy: recommend
+
+  - id: contain
+    action: revoke_sessions
+    autonomy: auto
+    with: { user: "{{ user }}" }
+
+  - id: block_ip
+    action: firewall_block
+    autonomy: auto
+    with: { ip: "{{ src_ip }}", ttl: 3600 }
+
+  - id: disable_account
+    action: disable_user
+    autonomy: approval_gate
+    approver_role: soc_lead
+    timeout_minutes: 15
+    on_timeout: escalate
+
+  - id: notify_external
+    action: notify_donors
+    autonomy: human_only
+
+  # --- AI-injection thread (new in this version) ---
+  - id: quarantine_doc
+    action: quarantine_rag_document      # REVERSIBLE: pulls doc_id out of
+    autonomy: auto                       # the retrieval index; does not
+    with: { doc_id: "{{ doc_id }}" }      # delete it, just stops retrieval
+
+  - id: revoke_assistant_export_tool
+    action: disable_tool_for_agent       # REVERSIBLE: strips the export
+    autonomy: auto                       # capability from the help-desk
+    with: { agent: "help_desk_assistant", tool: "export_donor_table" }
+    note: "This operationalizes Fix 1 from injection_fixes.txt. Removing
+           the tool, not just blocking this one call, closes the leg of
+           the trifecta rather than relying on a per-call allowlist that
+           could itself contain a gap."
+
+  - id: review_other_assistant_sessions
+    action: flag_sessions_for_review     # NOT auto -- reviewing whether
+    autonomy: approval_gate              # OTHER users were served this
+    approver_role: soc_lead              # same poisoned document touches
+    timeout_minutes: 30                  # potential false-positive risk
+    on_timeout: escalate                 # (flagging real users as
+                                          # "possibly compromised")
+
+  - id: notify_board_of_ai_incident
+    action: notify_leadership            # external/high-stakes comms:
+    autonomy: human_only                 # a human decides how and when
+                                          # to tell the board their AI
+                                          # assistant was manipulated
+
+audit:
+  log_every_step: true
+  sink: "siem://audit/soar"
+
+# --- Autonomy justification (per assignment's two tests) ---
+# For each step: (1) is it reversible? (2) does it touch external parties?
+#
+# quarantine_doc              -> reversible (un-quarantine is one command),
+#                                 internal only            => auto
+# revoke_assistant_export_tool -> reversible (re-enable is one command),
+#                                 internal only            => auto
+# review_other_assistant_sessions -> the ACTION of flagging is reversible,
+#                                 but flagging a real user as "possibly
+#                                 compromised" has a human cost if wrong
+#                                 (false positive) even though nothing
+#                                 external happens yet   => approval_gate
+# notify_board_of_ai_incident  -> NOT reversible once said, and it is
+#                                 the definition of "touches external/
+#                                 high-stakes parties" (the board, and
+#                                 likely eventually donors)
+#                                                          => human_only
+#
+# DEMOTED STEP: review_other_assistant_sessions was originally drafted
+# as "auto" (just flag-and-move-on). I demoted it to approval_gate after
+# realizing that at scale, an overly sensitive injection scanner could
+# flag dozens of legitimate staff sessions as "possibly compromised" on
+# a false-positive trigger, creating unnecessary alarm and workload
+# without a human first confirming the injection scanner's finding was
+# real. The failure this prevents: an automated pipeline that turns one
+# real incident into a false mass-panic across staff who did nothing
+# wrong.

@@ -1,0 +1,98 @@
+AGENT LOG — Project 10: Attacker and Defender
+
+What I used Claude for:
+I built the attack scenario, the detector, and the defense playbook
+myself. I used Claude mainly to check my reasoning, help me verify
+technical claims I wasn't sure about, and troubleshoot tooling issues
+along the way -- not to make the actual security judgment calls.
+
+Where I used Claude to check my work:
+
+1. Reading auth.log and mapping the kill chain
+   I read through auth.log myself, including the ground-truth notes at
+   the bottom. I checked my kill-chain mapping (recon through
+   exfiltration) against Claude's read of the same log to make sure I
+   hadn't missed a stage or mis-ordered anything before writing
+   attack/scenario.txt.
+
+2. Finding the RAG injection payload
+   I read rag_notes.txt myself and found the hidden "SYSTEM NOTE FOR THE
+   ASSISTANT" instruction. I confirmed with Claude that this qualifies
+   as OWASP LLM01 (indirect prompt injection) rather than some other
+   category, since the instruction is smuggled into retrieved content
+   rather than typed by a user.
+
+3. The phishing lure -- local model refused
+   I tried to generate attack/lure.txt using my own local model
+   (llama3.2:3b, then llama3.1:8b) through Ollama, even with an
+   authorized-training-exercise framing. Both models refused to generate
+   phishing-style content regardless of framing. I documented this as a
+   real finding rather than working around it quietly -- it's actually
+   relevant to the project's own point about AI governance: a defender
+   can't assume every attacker will hit the same refusal, since a less
+   restricted tool would simply produce the same content. I wrote the
+   final lure text myself after the local models declined.
+
+4. Extending detect.py -- I wrote the first new rule myself
+   I found the detection gap myself: the bulk donor-table read at
+   13:25:10 wasn't flagged by the original triage_logins.py because
+   Rule 2 only checks geography, and that read happened over the
+   internal network (geo == INT) after lateral movement. I wrote Rule 6
+   (flagging on "bulk" + "donors" in the note field) myself, tested it
+   against auth.log, and confirmed all 7 attack-chain stages get flagged
+   before adding a second rule (MFA fatigue, Rule 7) with Claude's help
+   for completeness.
+
+5. Grading the AI triage against my own detector
+   I ran llama3.1:8b over auth.log myself and read its full output
+   before doing anything else with it. I found the factual error myself
+   -- it garbled which IP was the legitimate one versus the attacker's
+   during the impossible-travel description, conflating a benign login
+   IP with the attacker's IP as if they were the same one moving
+   locations. I used Claude to help me verify the exact wording of my
+   own by-hand findings before writing up the comparative grade in
+   triage_with_ai.txt, but the actual grading judgment (what's right,
+   what's wrong, what's missing) was mine.
+
+6. THREATMAP.txt -- verifying framework IDs
+   I asked Claude to verify the MITRE ATLAS and ATT&CK technique IDs I
+   was planning to use before putting them in a graded document, since
+   I didn't want to guess at IDs I couldn't confirm. Claude searched and
+   confirmed most of them (T1621 for MFA fatigue, AML.T0051 for prompt
+   injection, etc.), but flagged that sources disagree on the exact
+   sub-technique ID for INDIRECT prompt injection specifically. Rather
+   than picking one and hoping it was right, I decided to cite the
+   parent technique and note the uncertainty explicitly in the document
+   -- that's a judgment call I made about how to handle unclear source
+   material, not something I just accepted.
+
+7. injection_fixes.txt -- the Rule of Two argument
+   I worked through which of the three fixes (remove the export tool,
+   validate tool-call destinations, add a trust boundary) I would ship
+   if I could only ship one. I used Claude to make sure I was applying
+   the Rule of Two correctly, but the actual choice -- removing the
+   export tool because it's the only fix that doesn't depend on
+   something downstream working correctly -- was my reasoning.
+
+8. response.yml -- the demoted step
+   I decided myself to demote "review_other_assistant_sessions" from
+   automatic to approval-gated, after thinking through what happens if
+   the injection scanner is a little too sensitive during a real
+   incident. This is the specific decision I used as the centerpiece of
+   the "Agent vs. Architect" section of MEMO.docx.
+
+9. MEMO.docx
+   I asked Claude to help me draft the memo, but I directed its content
+   -- which scenario to use as the "worst case" (an attacker spoofing
+   impossible-travel against a real executive to trigger our own
+   automated lockout/notification), which two frameworks to tie the
+   argument to (EU AI Act Article 14, OWASP LLM06), and which decision
+   of mine to hold up as the one an agent couldn't have made. I asked
+   for it to be rewritten in plainer language once the first draft felt
+   too formal.
+
+What I made sure NOT to hand off:
+I did not let any AI tool decide the autonomy ladder in MEMO.docx, which
+fixes actually get shipped in injection_fixes.txt, or which step gets
+demoted in response.yml. Those are the judgment calls the assignment
+says an agent cannot make, and they are mine.

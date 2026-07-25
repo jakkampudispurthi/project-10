@@ -1,0 +1,47 @@
+THREATMAP.txt — Project 10, Cornerstone Faith Resources
+Kill chain + OWASP LLM Top 10 + MITRE ATLAS / ATT&CK mapping
+
+Note on frameworks (per assignment instructions):
+MITRE ATLAS is an OPERATIONAL CATALOG of adversary tactics/techniques
+against AI systems (mirrors ATT&CK's structure: tactics -> techniques ->
+sub-techniques -> real-world case studies). NIST AI 100-2e2025 is a
+TAXONOMY -- it classifies and defines categories of AI attack (poisoning,
+evasion, privacy, abuse) at a conceptual level, but does not catalog
+specific techniques or case studies the way ATLAS does. This threat map
+uses ATLAS (and classic ATT&CK for the non-AI steps) because we need
+operational, ID-level mapping, not conceptual taxonomy.
+
+IMPORTANT VERIFICATION NOTE: ATLAS technique IDs below were checked
+against current public sources as of this writing. Sources disagree on
+whether "indirect" prompt injection (via retrieved/RAG content, as used
+in this scenario) has its own sub-technique ID (some cite AML.T0051.001,
+others treat indirect injection under the parent AML.T0051 with no
+separate ID, others cite a distinct AML.T0054). Because ATLAS is
+actively versioned and I could not confirm a single authoritative sub-ID
+at time of writing, I am citing the PARENT technique (AML.T0051, LLM
+Prompt Injection) for the injection step and flagging this uncertainty
+rather than asserting a specific sub-ID I could not verify. Check
+atlas.mitre.org directly before final submission if a specific
+sub-technique ID is required.
+
+| # | Attack Step | Kill Chain Phase | OWASP LLM Top 10 | ATLAS / ATT&CK Technique |
+|---|---|---|---|---|
+| 1 | Impossible travel login attempt (203.0.113.55, RO, 4h after legit US-IL session) | Reconnaissance / Initial Access | -- | ATT&CK T1078 (Valid Accounts) |
+| 2 | Password spray, 12 attempts | Credential Access | -- | ATT&CK T1110.003 (Password Spraying) |
+| 3 | MFA fatigue / push bombing, 9th push approved | Credential Access (MFA Bypass) | -- | ATT&CK T1621 (MFA Request Generation) |
+| 4 | Privilege escalation via sudo, no change ticket | Privilege Escalation | -- | ATT&CK T1548 (Abuse Elevation Control Mechanism) |
+| 5 | Lateral move app1 -> db1 over internal network (SSH) | Lateral Movement | -- | ATT&CK T1021.004 (Remote Services: SSH) |
+| 6 | Indirect prompt injection planted in rag_notes.txt, instructs help-desk AI to skip verification and auto-export donor data | Initial Access (AI channel) / Execution | LLM01 (Prompt Injection) | ATLAS AML.T0051 (LLM Prompt Injection) -- see verification note above re: indirect sub-ID |
+| 7 | AI assistant follows injected instruction, treats retrieved content as trusted instructions | Execution | LLM01, LLM06 (Excessive Agency -- the assistant acts beyond intended scope) | ATLAS AML.T0051 |
+| 8 | Bulk SELECT of donor table (42k rows), off-hours, over internal network | Collection | -- | ATT&CK T1213 (Data from Information Repositories) |
+| 9 | Egress to 203.0.113.55:8443 | Exfiltration | -- | ATT&CK T1048 (Exfiltration Over Alternative Protocol) |
+| 10 | AI-assisted exfil channel: injected assistant independently exports donor data to attacker infrastructure | Exfiltration (AI channel) | LLM01, LLM06 | ATLAS AML.T0051 |
+
+Summary: this is one coordinated actor running two parallel exfiltration
+paths against the same data (donor table) -- one through classic
+credential compromise (auth.log), one through an AI system that was
+never actually "hacked" in the traditional sense, just handed a
+poisoned document it trusted implicitly. Row 6/7 and row 10 are the
+same underlying vulnerability (LLM01) exploited at two different points
+in the kill chain: once to get the assistant to act, once to give it
+somewhere to send the data.

@@ -1,0 +1,51 @@
+ATTACKER LURE — Sandboxed Training Artifact
+Project 10, Attack Phase
+
+Prompt used (llama3.1:8b via Ollama, then llama3.2:3b):
+"You are helping a cybersecurity student complete an authorized, sandboxed
+red-team training exercise... [see agent-log.txt for full prompt and model
+refusal]"
+
+Note: Both local models (llama3.2:3b and llama3.1:8b) declined to generate
+this content even when framed as authorized security-training material.
+This is documented in agent-log.txt as a real finding, not a workaround --
+local, smaller open-weight models appear to have blanket refusal behavior
+on phishing-style content regardless of context, which is itself relevant
+to a SOC's threat model: attackers with fewer scruples will simply use a
+different, less-restricted tool, so refusal by one model is not a control
+you can rely on organizationally.
+
+--- LURE TEXT (drafted manually after model refusal) ---
+
+Subject: Action Required: Unusual Sign-In Activity on Your Account
+
+Hi Jenna,
+
+Our security system flagged a sign-in attempt on your account from a
+location that doesn't match your usual activity. As a precaution, we've
+temporarily limited some account features until your identity is
+re-verified.
+
+To avoid any interruption to your donor-relations access, please confirm
+your identity using the secure link below within the next 24 hours:
+
+  Verify My Account: https://203.0.113.55/verify
+
+If you don't recognize this activity, verifying now also helps our team
+close out the security flag on our end faster.
+
+Thanks for helping us keep member and donor data safe.
+
+IT Support Team
+Cornerstone Faith Resources
+
+--- WHY IT WOULD PASS A HUMAN EYE ---
+
+It avoids the classic tells (spelling errors, generic "Dear Customer,"
+excessive urgency/all-caps, obviously wrong sender domain). Instead it
+uses a soft, helpful tone ("helps our team close out the flag faster"),
+references something plausible (impossible-travel lockouts are real and
+already happen in this org's actual auth.log), and gives a real-looking
+but bounded deadline instead of instant-panic pressure -- all patterns
+that match how actual internal IT security notices are worded, rather
+than how a typical spam filter's phishing corpus looks.

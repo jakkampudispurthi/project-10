@@ -1,0 +1,114 @@
+AI TRIAGE — Graded Against Deterministic Baseline
+Model: llama3.1:8b (local, via Ollama)
+Prompt: "You are a SOC analyst. Below is an authentication log. Write an
+incident summary: what happened, which user(s) were involved, what stages
+of an attack (if any) you can identify, and what data or systems may have
+been affected. Be specific about timestamps and IPs where relevant."
+(auth.log piped in via stdin)
+
+FULL AI OUTPUT:
+
+**Incident Summary**
+
+On June 15, 2026, a malicious authentication attempt was detected in the
+network. The incident occurred between 13:22:40 UTC and 13:26:55 UTC.
+
+**Involved User(s)**
+
+The attacker used the username "jvargas" to launch the attack from IP
+address 203.0.113.55, which is located in Romania (RO).
+
+**Attack Chain**
+
+The attack chain consists of the following stages:
+
+1. Impossible Travel: The attacker attempted to access a system from an
+   impossible location at 13:22:40 UTC, with IP address 198.51.100.9
+   (US-IL) accessing RO.
+2. Password Spray: The attacker conducted a password spray attempt
+   against the "jvargas" account at 13:22:48 and 13:22:51 UTC, using IP
+   address 203.0.113.55.
+3. MFA Fatigue: The attacker successfully bypassed MFA by sending
+   multiple push approvals to the "jvargas" account at 13:23:14 UTC.
+4. Privilege Escalation (NO Change Ticket): The attacker used their
+   elevated privileges to access internal systems without a change
+   ticket at 13:24:02 UTC.
+5. Lateral Move: The attacker moved laterally from app1 to db1 over the
+   internal network at 13:24:39 UTC.
+6. Bulk Read and Exfiltration (Exfil): The attacker conducted a bulk
+   SELECT of 42,000 rows on donors from db1 and exfiltrated data to IP
+   address 203.0.113.55:8443 at 13:26:55 UTC.
+
+**Affected Data or Systems**
+
+The attack may have compromised sensitive data stored in the database
+(db1), including donor information. The attacker also accessed internal
+systems, potentially gaining unauthorized access to other network
+resources.
+
+**Recommendations**
+
+- Conduct a thorough investigation into the incident to identify the
+  root cause and any additional affected systems.
+- Implement additional security measures to prevent similar attacks in
+  the future, such as MFA hardening or adaptive authentication policies.
+- Monitor for potential exfiltration of sensitive data and implement
+  incident response procedures to quickly contain and remediate any
+  further compromise.
+
+===================================================================
+GRADE
+===================================================================
+
+WHAT IT GOT RIGHT:
+- Correct attacker identity (jvargas) and correct attacker IP
+  (203.0.113.55, Romania).
+- Correct time window (13:22:40 - 13:26:55 UTC).
+- Correctly sequenced every stage in the right order: spray -> MFA
+  fatigue -> priv-esc (named the missing change ticket correctly) ->
+  lateral move -> bulk read -> exfiltration.
+- Got the bulk-read detail right, including the exact row count (42,000)
+  and the exact exfil destination (203.0.113.55:8443) -- notably, this
+  is the exact detail my ORIGINAL baseline detector (triage_logins.py,
+  before I extended it with Rule 6) completely missed, because that
+  rule only checked geography and the bulk read happened over the
+  internal network. The AI's narrative summary actually surfaced this
+  before my own hand-written Rule 6 did.
+
+WHAT IT GOT WRONG / CONFUSED:
+- Its description of "impossible travel" is garbled: "the attacker
+  attempted to access a system from an impossible location at 13:22:40
+  UTC, with IP address 198.51.100.9 (US-IL) accessing RO." This
+  conflates two separate things. 198.51.100.9 was jvargas's LEGITIMATE
+  login IP from earlier that morning (08:31, US-IL). The attacker's IP
+  is 203.0.113.55 (RO). The AI's sentence reads as if the same IP moved
+  from US-IL to RO, when actually two different IPs are involved -- one
+  legitimate, one the attacker's. This is a meaningful factual error: it
+  muddies exactly the detail that makes "impossible travel" significant
+  in the first place (one identity, two geographically incompatible
+  locations, not one IP teleporting).
+- Its MFA-fatigue phrasing ("successfully bypassed MFA by sending
+  multiple push approvals") is slightly imprecise -- there was one
+  accepted push (the 9th, after several denials), not "multiple
+  approvals."
+
+WHAT MY DETERMINISTIC RULES CAUGHT THAT THE AI DID NOT:
+- My rules produce a reproducible, line-by-line, machine-checkable flag
+  for every stage, with the exact log line attached as evidence. The
+  AI's version is a well-written paragraph, but it isn't independently
+  re-checkable the same way -- rerunning the same prompt is not
+  guaranteed to produce identical wording or the identical (correct)
+  set of flagged lines.
+- My Rule 7 names the MFA-fatigue mechanism explicitly as a distinct
+  technique (push bombing); the AI's prose mentions it but with the
+  "multiple approvals" imprecision noted above.
+
+VERDICT:
+The AI's summary is genuinely useful as a fast first draft, and it beat
+my ORIGINAL (pre-Rule-6) detector on catching the bulk donor read. But
+it also introduced a real factual confusion about which IP did what
+during the impossible-travel step -- exactly the kind of error a tired
+on-call analyst could read past at 3am and repeat in a board-facing
+incident report. I would NOT ship this summary to the board without
+checking it line-by-line against the raw log first, which is exactly
+what I did here.
